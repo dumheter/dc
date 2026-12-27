@@ -437,39 +437,35 @@ dc::String formatOrFallback(const T& value) {
   } while (0)
 
 #if defined(_WIN32)
+#include <excpt.h>
+
+namespace dtest::internal {
+
 #if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wlanguage-extension-token"
+#endif
+/// Run fn, returns true if it raised an exception. __try is not permitted in
+/// functions that require object unwinding, so it can't be expanded directly
+/// into the test body.
+template <typename Fn>
+[[nodiscard]] bool raisesException(const Fn& fn) {
+  __try {
+    fn();
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return true;
+  }
+  return false;
+}
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
+
+}  // namespace dtest::internal
+
 #define ASSERT_EXCEPTION_IMPL(expr, line)                                  \
   do {                                                                     \
-    bool dtestExceptionCaught__ = false;                                   \
-    _Pragma("clang diagnostic push") _Pragma(                              \
-        "clang diagnostic ignored \"-Wlanguage-extension-token\"") __try { \
-      expr;                                                                \
-    }                                                                      \
-    __except (EXCEPTION_EXECUTE_HANDLER) {                                 \
-      dtestExceptionCaught__ = true;                                       \
-    }                                                                      \
-    _Pragma("clang diagnostic pop") if (dtestExceptionCaught__) {          \
-      ++dtestBodyState__you_must_have_an_assert.pass;                      \
-    }                                                                      \
-    else {                                                                 \
-      ++dtestBodyState__you_must_have_an_assert.fail;                      \
-      LOG_INFO("\t\t- Assert:{} ASSERT_EXCEPTION(" #expr ") {}", line,     \
-               dc::log::Paint<20>("failed", dc::log::Color::Red).c_str()); \
-      LOG_INFO("\t\t- Expected exception, but none was thrown");           \
-      dtest::internal::onAssertFailed();                                   \
-      return;                                                              \
-    }                                                                      \
-  } while (0)
-#else
-#define ASSERT_EXCEPTION_IMPL(expr, line)                                  \
-  do {                                                                     \
-    bool dtestExceptionCaught__ = false;                                   \
-    __try {                                                                \
-      expr;                                                                \
-    } __except (EXCEPTION_EXECUTE_HANDLER) {                               \
-      dtestExceptionCaught__ = true;                                       \
-    }                                                                      \
-    if (dtestExceptionCaught__) {                                          \
+    if (dtest::internal::raisesException([&]() { expr; })) {               \
       ++dtestBodyState__you_must_have_an_assert.pass;                      \
     } else {                                                               \
       ++dtestBodyState__you_must_have_an_assert.fail;                      \
@@ -480,7 +476,6 @@ dc::String formatOrFallback(const T& value) {
       return;                                                              \
     }                                                                      \
   } while (0)
-#endif
 #else
 // Non-Windows: Use signals to catch exceptions
 #define ASSERT_EXCEPTION_IMPL(expr, line)                                  \

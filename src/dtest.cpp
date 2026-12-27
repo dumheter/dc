@@ -178,6 +178,28 @@ static void listTests() {
   }
 }
 
+#if defined(_WIN32)
+static void runTestBody(TestCase& test) {
+  dc::DebugAllocator testAllocator;
+  test.state.allocator = &testAllocator;
+  test.fn(test.state);
+  // testAllocator destructs here, may raise exception if leaks
+}
+
+// __try is not permitted in functions that require object unwinding, so it
+// lives in its own function. Returns true if a leak was detected.
+static bool runTestCatchingLeaks(TestCase& test) {
+  __try {
+    runTestBody(test);
+  } __except (GetExceptionCode() == dc::kDebugAllocatorLeakException
+                  ? EXCEPTION_EXECUTE_HANDLER
+                  : EXCEPTION_CONTINUE_SEARCH) {
+    return true;
+  }
+  return false;
+}
+#endif
+
 int runTests(int argc, char** argv) {
   FixConsole();
 
@@ -291,16 +313,7 @@ int runTests(int argc, char** argv) {
         bool leakDetected = false;
 #if defined(_WIN32)
         // Windows: Use SEH to catch leak exceptions
-        __try {
-          dc::DebugAllocator testAllocator;
-          test.state.allocator = &testAllocator;
-          test.fn(test.state);
-          // testAllocator destructs here, may raise exception if leaks
-        } __except (GetExceptionCode() == dc::kDebugAllocatorLeakException
-                        ? EXCEPTION_EXECUTE_HANDLER
-                        : EXCEPTION_CONTINUE_SEARCH) {
-          leakDetected = true;
-        }
+        leakDetected = runTestCatchingLeaks(test);
 #else
         // Linux: Use sigsetjmp/siglongjmp to catch SIGABRT from leak detection
         internal::g_leakCaught = 0;
